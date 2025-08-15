@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Chatbot Terpadu: Sheety + Gemini + ChatGPT</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;500;700&display=swap" rel="stylesheet">
+<style>
+    :root{
+        --bg:#0b141a; --header:#202c33; --accent:#075e54; --user:#dcf8c6; --bot:#2a3942; --muted:#aebac1;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, 'Helvetica Neue', Arial; background: var(--bg); color: #e9edef; }
+    .frame { height: 100vh; display: flex; align-items: center; justify-content: center; padding: 12px; }
+    .phone {
+        width: 100%;
+        max-width: 420px;
+        height: 92vh;
+        background: linear-gradient(#0c1a1e,#071014);
+        border-radius: 12px;
+        box-shadow: 0 20px 60px rgba(0,0,0,0.6);
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+    }
+    .header { height: 62px; background: var(--header); display: flex; align-items: center; padding: 10px 12px; gap: 12px; }
+    .avatar { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; border: 2px solid rgba(255,255,255,0.04); }
+    .meta { flex: 1; }
+    .meta .name { font-weight: 600; font-size: 16px; }
+    .meta .sub { font-size: 12px; color: var(--muted); }
+    .banner { padding: 8px 14px; text-align: center; color: var(--muted); font-size: 13px; background: transparent; }
+    .chat {
+        flex: 1;
+        padding: 14px;
+        overflow: auto;
+        background-color: #121212;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+    .msg-row { display: flex; flex-direction: column; max-width: 78%; }
+    .msg-row.user { align-self: flex-end; align-items: flex-end; }
+    .msg-row.bot { align-self: flex-start; align-items: flex-start; }
+    .bubble {
+        padding: 10px 14px; border-radius: 14px; box-shadow: 0 1px 0 rgba(0,0,0,0.3); line-height: 1.35; font-size: 14px;
+        position: relative; white-space: pre-wrap; word-break: break-word; max-width: 100%;
+    }
+    .bubble.user { background: var(--user); color: #000; border-bottom-right-radius: 4px; }
+    .bubble.bot { background: var(--bot); color: #e9edef; border-bottom-left-radius: 4px; }
+    .bubble a { color: #58a6ff; }
+    .ts { font-size: 11px; color: var(--muted); margin-top: 6px; }
+    .composer { display: flex; gap: 8px; align-items: center; padding: 10px; background: linear-gradient(#141e22,#0f1619); }
+    .input { flex: 1; display: flex; align-items: center; gap: 8px; }
+    .input textarea { width: 100%; min-height: 40px; max-height: 120px; padding: 10px; border-radius: 22px; border: none; background: #162426; color: #fff; font-size: 15px; resize: none; outline: none; }
+    .send { width: 44px; height: 44px; border-radius: 50%; background: #00a884; border: none; color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+    .small { font-size: 12px; color: var(--muted); margin-top: 6px; }
+    a.link { color: #00a8ff; text-decoration: underline; }
+    .meta-info { font-size: 12px; color: var(--muted); margin-top: 6px; }
+    @media (max-width: 480px) {
+        .phone { height: 100vh; border-radius: 0; }
+        .chat { padding: 12px; }
+        .msg-row { max-width: 90%; }
+    }
+</style>
+</head>
+<body>
+<div class="frame">
+    <div class="phone" role="application" aria-label="Montana chat">
+        <div class="header">
+            <img class="avatar" src="https://i.pravatar.cc/150?img=5" alt="Chat AI">
+            <div class="meta">
+                <div class="name">Asisten AI</div>
+                <div class="sub" id="status">Menggunakan AI Lokal</div>
+            </div>
+        </div>
+
+        <div class="banner" id="banner">Pesan dan panggilan terenkripsi secara end-to-end.</div>
+
+        <div id="chat" class="chat" aria-live="polite"></div>
+
+        <div class="composer">
+            <div class="input">
+                <textarea id="input" placeholder="Ketik pesan..." aria-label="Ketik pesan"></textarea>
+            </div>
+            <button class="send" id="sendBtn" title="Kirim">➤</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    /* ========== Konfigurasi ========== */
+    const GEMINI_API_KEY = 'AIzaSyALCm5suTu8rOwHckqClXE_GeaoU3qjS6U';
+    const CHATGPT_API_KEY = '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'; // Ganti dengan kunci ChatGPT Anda
+    const sheetyUrl = 'https://api.sheety.co/68250c0c0b4a18219329ec85af45d6a4/bibitSalin/sheet1';
+
+    /* ========== State ========== */
+    const chatEl = document.getElementById('chat');
+    const inputEl = document.getElementById('input');
+    const sendBtn = document.getElementById('sendBtn');
+    const statusEl = document.getElementById('status');
+
+    let RAW_DATA = [];
+    let DATA = [];
+    
+    // System Prompt (tidak berubah)
+    let conversationHistory = [{ 
+        role: "system", 
+        content: `Kamu adalah asisten AI yang cerdas untuk manajemen nursery (pembibitan). Tugasmu adalah menjawab pertanyaan pengguna dengan ramah dan akurat dalam Bahasa Indonesia.
+        - Saya akan memberikan pertanyaan pengguna dan mungkin beberapa KONTEKS DATA dari spreadsheet.
+        - Gunakan KONTEKS DATA tersebut untuk merangkai jawaban yang informatif dan mudah dibaca.
+        - Jika KONTEKS DATA kosong atau tidak relevan dengan pertanyaan, jawab pertanyaan berdasarkan pengetahuan umum Anda.
+        - Jangan pernah menyebutkan "KONTEKS DATA" kepada pengguna. Anggap itu adalah pengetahuan internalmu.`
+    }];
+
+    /* ========== Helpers (TIDAK ADA PERUBAHAN) ========== */
+    function nowTime() {
+        return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+    function scrollBottom() {
+        chatEl.scrollTop = chatEl.scrollHeight;
+    }
+    function createBubble(html, who = 'bot') {
+        const wrapper = document.createElement('div');
+        wrapper.className = `msg-row ${who}`;
+        const b = document.createElement('div');
+        b.className = `bubble ${who}`;
+        b.innerHTML = html;
+        const ts = document.createElement('div');
+        ts.className = 'ts';
+        ts.textContent = nowTime();
+        wrapper.appendChild(b);
+        wrapper.appendChild(ts);
+        chatEl.appendChild(wrapper);
+        scrollBottom();
+    }
+    function escapeHtml(s) {
+        return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+    function decodeMaybe(v) {
+        if (v === null || v === undefined) return '';
+        const s = String(v);
+        if (/[+%]/.test(s)) {
+            try {
+                let t = s.replace(/\+/g, ' ');
+                t = decodeURIComponent(t);
+                return t;
+            } catch (e) {
+                return s.replace(/%20/g, ' ').replace(/%0A/g, '\n').replace(/%3A/g, ':');
+            }
+        }
+        return s;
+    }
+    function toIntSafe(s) {
+        if (s === null || s === undefined) return 0;
+        const n = parseInt(String(s).replace(/[^0-9\-]/g, ''), 10);
+        return isNaN(n) ? 0 : n;
+    }
+    function parseDateFlexible(s) {
+        if (!s) return null;
+        let str = String(s).trim();
+        str = str.replace(/\./g, '-').replace(/\//g, '-').replace(/\s+([A-Za-z]+)/g, ' $1');
+        let d = new Date(str);
+        if (!isNaN(d.getTime())) return d;
+        const m = str.match(/^(\d{1,2})-(\d{1,2})-(\d{4})$/);
+        if (m) {
+            const dd = parseInt(m[1], 10), mm = parseInt(m[2], 10) - 1, yy = parseInt(m[3], 10);
+            d = new Date(yy, mm, dd);
+            if (!isNaN(d.getTime())) return d;
+        }
+        const mm2 = Date.parse(str);
+        if (!isNaN(mm2)) return new Date(mm2);
+        return null;
+    }
+
+    /* ========== Normalize & compute running balance (TIDAK ADA PERUBAHAN) ========== */
+    function normalizeAndCompute(rawRows) {
+        const rows = rawRows.map((r, idx) => ({ ...r }));
+        const sample = rows[0] || {};
+        const keys = Object.keys(sample);
+        const findKey = (candidatesRegex) => {
+            for (const k of keys) {
+                for (const rx of candidatesRegex) {
+                    if (new RegExp(rx, 'i').test(k)) return k;
+                }
+            }
+            return null;
+        };
+        const dateKey = findKey(['tanggal', 'tgl', 'date', 'created_at', 'waktu']);
+        const masukKey = findKey(['jumlah masuk', 'masuk', 'qty_in', 'jumlah_masuk', 'in']);
+        const keluarKey = findKey(['jumlah keluar', 'keluar', 'qty_out', 'jumlah_keluar', 'out']);
+        const idKey = findKey(['^id$', '^kode$', 'nota', 'no', 'nomor']);
+
+        const normalized = rows.map((r, idx) => {
+            const rawDate = dateKey ? decodeMaybe(r[dateKey]) : '';
+            const parsedDate = parseDateFlexible(rawDate);
+            const masukRaw = masukKey ? decodeMaybe(r[masukKey]) : (r['masuk'] || r['in'] || '');
+            const keluarRaw = keluarKey ? decodeMaybe(r[keluarKey]) : (r['keluar'] || r['out'] || '');
+            return {
+                __idx: idx,
+                __raw: r,
+                __dateRaw: rawDate,
+                __date: parsedDate,
+                id: idKey ? decodeMaybe(r[idKey]) : '',
+                masukRaw,
+                keluarRaw,
+                masuk: toIntSafe(masukRaw),
+                keluar: toIntSafe(keluarRaw)
+            };
+        });
+
+        const parsedCount = normalized.filter(x => x.__date instanceof Date).length;
+        if (parsedCount >= Math.max(1, Math.floor(normalized.length / 2))) {
+            normalized.sort((a, b) => {
+                const da = a.__date ? a.__date.getTime() : Infinity;
+                const db = b.__date ? b.__date.getTime() : Infinity;
+                if (da !== db) return da - db;
+                return a.__idx - b.__idx;
+            });
+        }
+
+        let balance = 0;
+        return normalized.map(item => {
+            balance = balance + item.masuk - item.keluar;
+            return { ...item, runningBalance: balance };
+        });
+    }
+
+    /* ========== Format Row (TIDAK ADA PERUBAHAN) ========== */
+    function formatRowAsChat(row) {
+        const r = row.__raw || row;
+        const keyMap = {};
+        Object.keys(r || {}).forEach(k => keyMap[k.toLowerCase().trim()] = k);
+        const pick = (names) => {
+            for (const n of names) {
+                const low = n.toLowerCase();
+                if (keyMap[low]) return decodeMaybe(r[keyMap[low]]);
+            }
+            return '';
+        };
+        const tanggal = row.__date ? (row.__date.toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' })) : (row.__dateRaw || pick(['tanggal', 'tgl', 'date']));
+        const jenis = pick(['tanaman', 'bibit', 'jenis']);
+        const masukRaw = row.masukRaw || pick(['jumlah masuk', 'masuk', 'qty_in']);
+        const keluarRaw = row.keluarRaw || pick(['jumlah keluar', 'keluar', 'qty_out']);
+        const sumber = pick(['sumber', 'vendor']);
+        const tujuan = pick(['tujuan', 'lokasi']);
+        const pengawas = pick(['pengawas']);
+        const idVal = row.id || pick(['id', 'nota', 'kode']);
+        const status = pick(['status', 'keterangan']);
+        const masuk = row.masuk || toIntSafe(masukRaw);
+        const keluar = row.keluar || toIntSafe(keluarRaw);
+        const running = (typeof row.runningBalance === 'number') ? row.runningBalance : (masuk - keluar);
+
+        let suggestion = '';
+        if (isNaN(running)) {
+            suggestion = 'Tidak ada data stok kumulatif.';
+        } else if (running <= 0) suggestion = '⚠️ Stok habis atau negatif.';
+        else if (running <= 50) suggestion = '⚠️ Stok menipis.';
+        else if (running <= 200) suggestion = 'ℹ️ Stok sedang.';
+        else suggestion = '✅ Stok aman.';
+
+        let html = `<div style="font-weight:600;margin-bottom:6px">${escapeHtml(jenis || sumber || tujuan || 'Detail Bibit')}</div>`;
+        if (idVal) html += `<div><b>ID:</b> ${escapeHtml(idVal)}</div>`;
+        if (tanggal) html += `<div><b>📅 Tanggal:</b> ${escapeHtml(String(tanggal))}</div>`;
+        if (jenis) html += `<div><b>🌱 Jenis Tanaman:</b> ${escapeHtml(jenis)}</div>`;
+        if (masukRaw) html += `<div><b>📥 Jumlah Masuk:</b> ${escapeHtml(String(masukRaw))}</div>`;
+        if (keluarRaw) html += `<div><b>📤 Jumlah Keluar:</b> ${escapeHtml(String(keluarRaw))}</div>`;
+        html += `<div><b>📦 Stok Sekarang:</b> ${escapeHtml(String(running))}</div>`;
+        if (sumber) html += `<div><b>🏞️ Sumber:</b> ${escapeHtml(sumber)}</div>`;
+        if (tujuan) html += `<div><b>📍 Tujuan:</b> ${escapeHtml(tujuan)}</div>`;
+        if (pengawas) html += `<div><b>👷 Pengawas:</b> ${escapeHtml(pengawas)}</div>`;
+        if (status) html += `<div><b>✅ Status:</b> ${escapeHtml(status)}</div>`;
+        html += `<div class="small" style="margin-top:8px">💡 <b>Saran:</b> ${escapeHtml(suggestion)}</div>`;
+        return html;
+    }
+    
+    /* ========== Command Handler (TIDAK ADA PERUBAHAN) ========== */
+    function respondToCommand(cmd) { /* ...Fungsi tidak berubah... */ const q = cmd.trim().toLowerCase(); const totalMasuk = DATA.reduce((s, r) => s + (r.masuk || 0), 0); const totalKeluar = DATA.reduce((s, r) => s + (r.keluar || 0), 0); const lastRunning = (DATA.length > 0) ? DATA[DATA.length - 1].runningBalance : 0; if (q === 'stok sekarang') { createBubble(`<b>📦 Stok total sekarang:</b> ${escapeHtml(String(lastRunning))}`, 'bot'); return true; } if (q === 'realisasi keluar') { createBubble(`<b>📤 Total keluar:</b> ${escapeHtml(String(totalKeluar))}`, 'bot'); return true; } if (q === 'realisasi masuk') { createBubble(`<b>📥 Total masuk:</b> ${escapeHtml(String(totalMasuk))}`, 'bot'); return true; } return false; }
+
+    /* ========== API Calls (TIDAK ADA PERUBAHAN) ========== */
+    async function callChatGPT(messages) { /* ...Fungsi tidak berubah... */ if (!CHATGPT_API_KEY) { return `⚠️ <strong>Kesalahan Konfigurasi</strong><br>Mohon masukkan API Key ChatGPT.`; } try { const response = await fetch("https://api.openai.com/v1/chat/completions", { method: "POST", headers: { "Authorization": `Bearer ${CHATGPT_API_KEY}`, "Content-Type": "application/json" }, body: JSON.stringify({ model: "gpt-4o-mini", messages: messages, }) }); if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`); const data = await response.json(); if (data.error) throw new Error(data.error.message); return data.choices[0].message.content; } catch (err) { console.error("Error saat memanggil ChatGPT API:", err); return `⚠️ Gagal menghubungi AI ChatGPT: ${escapeHtml(err.message)}`; } }
+
+    // ========== LOGIKA INTI DENGAN MODE PEMICU ==========
+    async function processQuery(q) {
+        if (DATA.length === 0) {
+            createBubble('⚠️ Data dari Sheety belum termuat. Mohon tunggu sebentar.', 'bot');
+            return;
+        }
+        
+        createBubble(escapeHtml(q).replace(/\n/g, '<br>'), 'user');
+        
+        if (respondToCommand(q)) return;
+
+        createBubble('🤔 Sedang berpikir...', 'bot');
+        const chatBubbles = chatEl.querySelectorAll('.bubble.bot');
+        const lastBubble = chatBubbles[chatBubbles.length - 1];
+
+        const ql = q.toLowerCase().trim();
+        let contextForAI = "KONTEKS DATA: (Kosong)";
+        let actualQuery = q;
+
+        // **LOGIKA BARU DENGAN MODE PEMICU**
+        if (ql.startsWith('hai montana ai')) {
+            // Mode AI Murni: Kirim pertanyaan tanpa konteks data
+            actualQuery = q.substring('hai montana ai'.length).trim();
+            // contextForAI tetap kosong
+            
+        } else if (ql.startsWith('hai montana')) {
+            // Mode Spreadsheet: Paksa gunakan data spreadsheet sebagai konteks
+            actualQuery = q.substring('hai montana'.length).trim();
+            // Untuk pertanyaan umum seperti "3 transaksi terakhir", kita berikan 5 baris data terakhir sebagai konteks
+            const lastFiveRows = DATA.slice(-5); 
+            contextForAI = `KONTEKS DATA:\n${lastFiveRows.map(row => JSON.stringify(row.__raw)).join('\n')}`;
+
+        } else {
+            // Mode Otomatis (Default): Cari data relevan berdasarkan kata kunci
+            const queryWords = ql.split(/\s+/).filter(Boolean);
+            const localResults = DATA.filter(r => {
+                const rowText = JSON.stringify(r.__raw).toLowerCase();
+                return queryWords.every(word => rowText.includes(word));
+            });
+            if (localResults.length > 0) {
+                const textResults = localResults.slice(0, 5).map(row => JSON.stringify(row.__raw)).join('\n');
+                contextForAI = `KONTEKS DATA:\n${textResults}`;
+            }
+        }
+
+        // Siapkan dan panggil AI
+        const messagesForAI = [
+            ...conversationHistory,
+            { role: 'system', content: contextForAI },
+            { role: 'user', content: actualQuery }
+        ];
+
+        const answer = await callChatGPT(messagesForAI);
+        
+        // Tampilkan jawaban dan simpan ke riwayat
+        lastBubble.innerHTML = answer.replace(/\n/g, '<br>');
+        conversationHistory.push({ role: 'user', content: q });
+        conversationHistory.push({ role: 'assistant', content: answer });
+    }
+
+    /* ========== UI interactions (TIDAK ADA PERUBAHAN) ========== */
+    function userSend(q) {
+        if (!q || !q.trim()) return;
+        inputEl.value = '';
+        inputEl.style.height = '40px';
+        setTimeout(() => processQuery(q), 250);
+    }
+
+    sendBtn.addEventListener('click', () => userSend(inputEl.value));
+
+    inputEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            userSend(inputEl.value);
+        }
+    });
+
+    // Auto-resize textarea
+    inputEl.addEventListener('input', () => {
+        inputEl.style.height = 'auto';
+        inputEl.style.height = (inputEl.scrollHeight) + 'px';
+    });
+
+
+    /* ========== Sheety fetch on Load (TIDAK ADA PERUBAHAN) ========== */
+    window.addEventListener('DOMContentLoaded', () => {
+        createBubble('Halo! 👋 Saya sedang memuat data dari Sheety...', 'bot');
+        fetch(sheetyUrl)
+            .then(resp => {
+                if (!resp.ok) throw new Error('Gagal mengambil data dari Sheety (HTTP ' + resp.status + ')');
+                return resp.json();
+            })
+            .then(json => {
+                const sheetKey = Object.keys(json)[0];
+                if (!json[sheetKey]) {
+                    throw new Error("Format respon Sheety tidak sesuai. Tidak ditemukan sheet data.");
+                }
+                RAW_DATA = json[sheetKey] || [];
+                DATA = normalizeAndCompute(RAW_DATA);
+                
+                const lastRow = DATA.length > 0 ? DATA[DATA.length - 1] : null;
+                const stokSekarang = lastRow ? lastRow.runningBalance : 0;
+                
+                const welcomeMsg = `✅ Data berhasil dimuat (${DATA.length} baris).<br>📦 Stok bibit sekarang adalah: <b>${stokSekarang}</b>.<br><br>Silakan ajukan pertanyaan Anda.`;
+                createBubble(welcomeMsg, 'bot');
+                conversationHistory.push({role: 'assistant', content: welcomeMsg});
+            })
+            .catch(err => {
+                createBubble(`⚠️ Gagal memuat data dari Sheety: ${escapeHtml(err.message)}`, 'bot');
+                console.error(err);
+            });
+    });
+</script>
+</body>
+</html>
